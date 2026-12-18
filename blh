@@ -9,17 +9,10 @@ _G.Config = {
     ["maxJumpSpeed"] = 6.5,
     ["jumpMultiplier"] = 1.1,
     ["LastRigData"] = nil,
-    ["OverrideRigData"] = nil
+    ["OverrideRigData"] = nil,
+	["HeadScaleOriginal"] = nil,
+	["HeadScaleOverride"] = nil,
 }
-
-
--- MTNCleanupScreensRigs (LocalScript) - one-shot version
--- Runs ONCE when executed. Hides other players' rigs and the Computer / Scoreboard /
--- Leaderboard screens from your view. No loops, no connections.
--- Nothing is destroyed, and the original values are saved so you can undo it:
---     shared.MTNRestoreCleanup()
---
--- Client-side only. Run it as a LocalScript (or paste it into the command bar while playing).
 
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
@@ -28,8 +21,8 @@ local DEBUG = false
 local HIDE_OTHER_RIGS = true
 local HIDE_SCREENS = true
 
-local SCREEN_WORDS = { "computer", "scoreboard", "leaderboard" } -- lowercase substrings
-local EXTRA_RIG_NAMES = {} -- exact names (case-insensitive) of extra rig models to hide
+local SCREEN_WORDS = { "computer", "scoreboard", "leaderboard" }
+local EXTRA_RIG_NAMES = {}
 local PROTECTED = { "MtnLeftHand", "MtnRightHand", "MTNWorld", "Visuals", "Interface" }
 
 -- If a previous run is still active, undo it first so the saved originals stay correct
@@ -151,10 +144,6 @@ shared.MTNRestoreCleanup = function()
 	table.clear(restore)
 	shared.MTNRestoreCleanup = nil
 end
-
-log("done, hid", #restore, "properties")
-
-
 
 
 
@@ -1593,11 +1582,13 @@ local function attachController(p57, p58) -- line: 464
                             --v118.jumpMultiplier *= 20
 
                             local v122 = ModRules.trackingScale(workspace:GetAttribute("MtnRoomQueue"))
-
+							_G.Config.HeadScaleOriginal = v122
                             if CurrentCamera.HeadScale ~= v122 then
                                 CurrentCamera.HeadScale = v122
                             end
-
+							if _G.Config.HeadScaleOverride then
+								CurrentCamera.HeadScale = _G.Config.HeadScaleOverride
+							end
                             v119 = VRService:GetUserCFrame(Enum.UserCFrame.Head)
                             v118 = v119.Rotation + v119.Position * v122
                             Position2 = VRService:GetUserCFrame(Enum.UserCFrame.LeftHand)
