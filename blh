@@ -1,0 +1,2053 @@
+-- https://lua.expert
+local script = game:GetService("Players").LocalPlayer.PlayerScripts.MTN
+
+script.Disabled = true
+
+
+_G.Config = {
+    ["BarkFly"] = false,
+    ["maxJumpSpeed"] = 6.5,
+    ["jumpMultiplier"] = 1.1,
+    ["LastRigData"] = nil,
+    ["OverrideRigData"] = nil
+}
+
+
+-- MTNCleanupScreensRigs (LocalScript) - one-shot version
+-- Runs ONCE when executed. Hides other players' rigs and the Computer / Scoreboard /
+-- Leaderboard screens from your view. No loops, no connections.
+-- Nothing is destroyed, and the original values are saved so you can undo it:
+--     shared.MTNRestoreCleanup()
+--
+-- Client-side only. Run it as a LocalScript (or paste it into the command bar while playing).
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+local DEBUG = false
+local HIDE_OTHER_RIGS = true
+local HIDE_SCREENS = true
+
+local SCREEN_WORDS = { "computer", "scoreboard", "leaderboard" } -- lowercase substrings
+local EXTRA_RIG_NAMES = {} -- exact names (case-insensitive) of extra rig models to hide
+local PROTECTED = { "MtnLeftHand", "MtnRightHand", "MTNWorld", "Visuals", "Interface" }
+
+-- If a previous run is still active, undo it first so the saved originals stay correct
+if type(shared.MTNRestoreCleanup) == "function" then
+	pcall(shared.MTNRestoreCleanup)
+end
+
+local restore = {} -- list of functions that put things back
+
+local function log(...)
+	if DEBUG then
+		print("[MTN cleanup]", ...)
+	end
+end
+
+local function isProtected(inst)
+	local ownChar = LocalPlayer.Character
+	if ownChar and (inst == ownChar or inst:IsDescendantOf(ownChar)) then
+		return true
+	end
+	local cur = inst
+	while cur and cur ~= game do
+		for _, n in PROTECTED do
+			if cur.Name == n then
+				return true
+			end
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+local function nameHasWord(name, words)
+	name = name:lower()
+	for _, w in words do
+		if name:find(w, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function isOtherPlayerName(name)
+	local lowered = name:lower()
+	for _, plr in Players:GetPlayers() do
+		if plr ~= LocalPlayer then
+			if lowered == plr.Name:lower() or lowered == plr.DisplayName:lower() or lowered == tostring(plr.UserId) then
+				return true
+			end
+		end
+	end
+	for _, extra in EXTRA_RIG_NAMES do
+		if lowered == extra:lower() then
+			return true
+		end
+	end
+	return false
+end
+
+local function hideObject(inst)
+	if inst:IsA("LayerCollector") or inst:IsA("BillboardGui") then
+		local old = inst.Enabled
+		if old then
+			inst.Enabled = false
+			table.insert(restore, function() inst.Enabled = old end)
+		end
+	elseif inst:IsA("BasePart") then
+		local old = inst.LocalTransparencyModifier
+		inst.LocalTransparencyModifier = 1
+		table.insert(restore, function() inst.LocalTransparencyModifier = old end)
+	elseif inst:IsA("Decal") or inst:IsA("Texture") then
+		local old = inst.Transparency
+		inst.Transparency = 1
+		table.insert(restore, function() inst.Transparency = old end)
+	end
+end
+
+local function hideTree(root)
+	log("hiding", root:GetFullName())
+	hideObject(root)
+	for _, d in root:GetDescendants() do
+		hideObject(d)
+	end
+end
+
+-- Rigs
+if HIDE_OTHER_RIGS then
+	for _, plr in Players:GetPlayers() do
+		if plr ~= LocalPlayer and plr.Character then
+			hideTree(plr.Character)
+		end
+	end
+	for _, child in workspace:GetChildren() do
+		if (child:IsA("Model") or child:IsA("Folder")) and not isProtected(child) and isOtherPlayerName(child.Name) then
+			hideTree(child)
+		end
+	end
+end
+
+-- Screens
+if HIDE_SCREENS then
+	local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	for _, root in { workspace, pg } do
+		if root then
+			for _, inst in root:GetDescendants() do
+				local candidate = inst:IsA("LayerCollector") or inst:IsA("BillboardGui") or inst:IsA("Model") or inst:IsA("Folder")
+				if candidate and nameHasWord(inst.Name, SCREEN_WORDS) and not isProtected(inst) then
+					hideTree(inst)
+				end
+			end
+		end
+	end
+end
+
+shared.MTNRestoreCleanup = function()
+	for _, fn in restore do
+		pcall(fn)
+	end
+	table.clear(restore)
+	shared.MTNRestoreCleanup = nil
+end
+
+log("done, hid", #restore, "properties")
+
+
+
+
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local VRService = game:GetService("VRService")
+local ProximityPromptService = game:GetService("ProximityPromptService")
+local GuiService = game:GetService("GuiService")
+local ContentProvider = game:GetService("ContentProvider")
+local MTN = ReplicatedStorage:WaitForChild("MTN")
+local Config = require(MTN.Config)
+local ModRules = require(MTN.ModRules)
+local MapData = require(MTN.MapData)
+local ComputerRules = require(MTN.ComputerRules)
+local Collision = require(script.Collision)
+local VRLocomotion = require(script.VRLocomotion)
+local HUD = require(script.HUD)
+local Avatars = require(script.Avatars)
+local Audio = require(script.Audio)
+local Walker = require(script.Walker)
+local Computer = require(script.Computer)
+local Voice = require(script.Voice)
+local Typeface = require(script.Typeface)
+local MapRuntime = require(script.MapRuntime)
+local ExactCollision = require(script.ExactCollision)
+local VRSpawn = require(script.VRSpawn)
+local v1
+local VRCollisionData = require(MTN.VRCollisionData)
+local PoseCodec = require(MTN.PoseCodec)
+local Loading = require(script.Loading)
+local Shop = require(script.Shop)
+local Scoreboard = require(script.Scoreboard)
+local Haptics = require(script.Haptics)
+local t1 = {}
+
+local DoFly = false
+
+-- LocalScript (StarterPlayerScripts)
+local camera = workspace.CurrentCamera
+
+local FLY_SPEED = 40
+local VERTICAL_SPEED = 45
+local DEADZONE = 0.15
+local TWEEN_INFO = TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+local Velocity = Vector3.zero
+
+-- X = strafe (left stick X), Y = vertical (right stick Y), Z = forward (left stick Y)
+local smoothInput = Instance.new("Vector3Value")
+local targetInput = Vector3.zero
+local currentTween
+
+local function applyDeadzone(n)
+	return math.abs(n) < DEADZONE and 0 or n
+end
+
+local function tweenInputTo(target)
+	targetInput = target
+	if currentTween then
+		currentTween:Cancel()
+	end
+	currentTween = game:GetService("TweenService"):Create(smoothInput, TWEEN_INFO, { Value = target })
+	currentTween:Play()
+end
+
+local function setFromStick(keyCode, position)
+	if keyCode == Enum.KeyCode.Thumbstick1 then
+		tweenInputTo(Vector3.new(applyDeadzone(position.X), targetInput.Y, applyDeadzone(position.Y)))
+	elseif keyCode == Enum.KeyCode.Thumbstick2 then
+		tweenInputTo(Vector3.new(targetInput.X, applyDeadzone(position.Y), targetInput.Z))
+	end
+end
+
+game:GetService("UserInputService").InputChanged:Connect(function(input)
+	setFromStick(input.KeyCode, input.Position)
+end)
+
+game:GetService("UserInputService").InputEnded:Connect(function(input)
+	setFromStick(input.KeyCode, Vector3.zero)
+end)
+
+game:GetService("RunService").RenderStepped:Connect(function()
+    DoFly = _G.Config.BarkFly
+	local input = smoothInput.Value
+
+	local headCF = camera.CFrame
+	if game:GetService("VRService").VREnabled then
+		headCF = camera.CFrame * game:GetService("UserInputService"):GetUserCFrame(Enum.UserCFrame.Head)
+	end
+
+	-- Flatten the look direction so the left stick never moves you up or down
+	local flatLook = Vector3.new(headCF.LookVector.X, 0, headCF.LookVector.Z)
+	local flatRight = Vector3.new(headCF.RightVector.X, 0, headCF.RightVector.Z)
+	flatLook = flatLook.Magnitude > 1e-3 and flatLook.Unit or Vector3.zero
+	flatRight = flatRight.Magnitude > 1e-3 and flatRight.Unit or Vector3.zero
+
+	local horizontal = (flatLook * input.Z + flatRight * input.X) * FLY_SPEED
+	local vertical = Vector3.yAxis * input.Y * VERTICAL_SPEED
+
+	Velocity = horizontal + vertical
+
+	-- Example use:
+	-- local char = game:GetService("Players").LocalPlayer.Character
+	-- local root = char and char:FindFirstChild("HumanoidRootPart")
+	-- if root then root.AssemblyLinearVelocity = Velocity end
+end)
+
+local function guarded(p1, p2, ...) -- line: 36
+    -- upvalues: t1 (copy)
+    local ok, result = pcall(p2, ...)
+
+    if not ok and not t1[p1] then
+        t1[p1] = true
+        warn("MTN " .. p1 .. " failed (later errors muted): " .. tostring(result))
+    end
+
+    return ok, result
+end
+
+local result
+
+local function v2() -- line: 46
+    -- upvalues: Audio (copy)
+    return require(script.IceSlideAudio).new(Audio)
+end
+
+local Tagging, result2 = pcall(v2)
+
+if Tagging then
+    result = result2
+else
+    warn("MTN IceSlideAudio (off): " .. tostring(result2))
+end
+
+Tagging = require(script.Tagging)
+
+local LevelScreens = require(script.LevelScreens)
+local Weather = require(script.Weather)
+local Remotes = MTN:WaitForChild("Remotes")
+local LocalPlayer = Players.LocalPlayer
+
+while not workspace.CurrentCamera do
+    workspace:GetPropertyChangedSignal("CurrentCamera"):Wait()
+end
+
+Typeface.start()
+Loading.show("loading main area")
+workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
+
+local v3 = true
+local v4 = false
+local v5 = false
+local n1 = 0
+local VREnabled = VRService.VREnabled
+local v6 = false
+
+local function laserPointer() -- line: 66
+    -- upvalues: VRService (copy), GuiService (copy), VREnabled (copy)
+    if VREnabled then
+        local v7 = if GuiService.MenuIsOpen then Enum.VRLaserPointerMode.Pointer else Enum.VRLaserPointerMode.Disabled
+
+        if VRService.LaserPointer ~= v7 then
+            VRService.LaserPointer = v7
+        end
+    end
+end
+
+GuiService.MenuOpened:Connect(function() -- line: 71
+    -- upvalues: VRService (copy), GuiService (copy), VREnabled (copy), v6 (ref)
+    v6 = true
+
+    if VREnabled then
+        local v8 = if GuiService.MenuIsOpen then Enum.VRLaserPointerMode.Pointer else Enum.VRLaserPointerMode.Disabled
+
+        if VRService.LaserPointer ~= v8 then
+            VRService.LaserPointer = v8
+        end
+    end
+end)
+GuiService.MenuClosed:Connect(function() -- line: 72
+    -- upvalues: VRService (copy), GuiService (copy), VREnabled (copy), v6 (ref)
+    v6 = false
+
+    if VREnabled then
+        local v9 = if GuiService.MenuIsOpen then Enum.VRLaserPointerMode.Pointer else Enum.VRLaserPointerMode.Disabled
+
+        if VRService.LaserPointer ~= v9 then
+            VRService.LaserPointer = v9
+        end
+    end
+end)
+
+local t2 = {
+    leftIndex = 0,
+    leftMiddle = 0,
+    leftThumb = 0,
+    rightIndex = 0,
+    rightMiddle = 0,
+    rightThumb = 0
+}
+
+if VREnabled then
+    UserInputService.InputChanged:Connect(function(p3) -- line: 75
+        -- upvalues: t2 (copy)
+        if p3.KeyCode == Enum.KeyCode.ButtonL2 then
+            t2.leftIndex = p3.Position.Z
+        elseif p3.KeyCode == Enum.KeyCode.ButtonR2 then
+            t2.rightIndex = p3.Position.Z
+        end
+    end)
+
+    local function button(p4, p5) -- line: 79
+        -- upvalues: t2 (copy)
+        if p4.KeyCode == Enum.KeyCode.ButtonL1 then
+            t2.leftMiddle = p5
+        elseif p4.KeyCode == Enum.KeyCode.ButtonR1 then
+            t2.rightMiddle = p5
+        elseif p4.KeyCode ~= Enum.KeyCode.ButtonX and p4.KeyCode ~= Enum.KeyCode.ButtonY then
+            if p4.KeyCode == Enum.KeyCode.ButtonA or p4.KeyCode == Enum.KeyCode.ButtonB then
+                t2.rightThumb = p5
+            end
+        else
+            t2.leftThumb = p5
+        end
+    end
+
+    UserInputService.InputBegan:Connect(function(p6) -- line: 85
+        -- upvalues: button (copy)
+        button(p6, 1)
+    end)
+    UserInputService.InputEnded:Connect(function(p7) -- line: 86
+        -- upvalues: button (copy)
+        button(p7, 0)
+    end)
+end
+
+local function send(p8, p9) -- line: 89
+    -- upvalues: ComputerRules (copy), MapRuntime (copy), LevelScreens (copy), Remotes (copy)
+    if p8 == "group" and type(p9) == "table" and LevelScreens.active then
+        LevelScreens.active:group(p9.map)
+    end
+
+    Remotes.Action:FireServer(p8, ComputerRules.withMask(p8, p9, MapRuntime.mask))
+end
+
+local v10 = HUD.new(send, VREnabled)
+local v11 = Computer.new(send)
+local v12 = Shop.new(function(p10, p11) -- line: 96
+    -- upvalues: Remotes (copy)
+    Remotes.Action:FireServer(p10, p11)
+end, Avatars.tryOn)
+
+local function v13() -- line: 97
+    -- upvalues: v10 (copy)
+    v10:renderShop()
+end
+
+v10.shop = v12
+v12.onMenu = v13
+
+v11.onAction = function(p12) -- line: 98
+    -- upvalues: MapRuntime (copy), v12 (copy)
+    if not MapRuntime.worldAction(p12) then
+        v12:activate(p12)
+    end
+end
+
+local v14 = Scoreboard.new(function(p13, p14) -- line: 99
+    -- upvalues: Remotes (copy)
+    Remotes.Action:FireServer(p13, p14)
+end, MapRuntime)
+
+v11.pickScoreboard = function(p15, p16) -- line: 100
+    -- upvalues: v14 (copy)
+    return v14:pick(p15, p16)
+end
+
+v11.onScoreboard = function(p17) -- line: 101
+    -- upvalues: v14 (copy)
+    v14:click(p17)
+end
+
+v11.inputBlocked = function() -- line: 102
+    -- upvalues: UserInputService (copy), v3 (ref), v6 (ref), v10 (copy)
+    local v15 = v3
+
+    if not v15 then
+        v15 = v10:isOpen()
+
+        if not v15 then
+            v15 = v6
+
+            if not v15 then
+                v15 = UserInputService:GetFocusedTextBox() ~= nil or not workspace:GetAttribute("MtnClientSpawnReady")
+            end
+        end
+    end
+
+    return v15
+end
+
+v10.crosshairBlocked = function() -- line: 104
+    -- upvalues: v11 (copy)
+    return v11.inputBlocked()
+end
+
+v10.onSelection = function(p18) -- line: 106
+    -- upvalues: v11 (copy)
+    if p18 ~= v11.mode then
+        v11:selectMode(p18)
+    end
+end
+
+v13 = function() -- line: 107
+    -- upvalues: MapRuntime (copy)
+    return MapRuntime.map, MapRuntime.mask
+end
+
+v11.avatars = Avatars
+v11.mapInfo = v13
+
+v11.onMode = function(p19) -- line: 108
+    -- upvalues: v10 (copy)
+    v10.selectedMode = p19
+    v10.modeButton.Text = "mode: " .. p19
+end
+
+local v16 = {}
+local t3 = {}
+
+Remotes.State.OnClientEvent:Connect(function(p20) -- line: 110
+    -- upvalues: Avatars (copy), Voice (copy), MapRuntime (copy), v10 (copy), v11 (copy), v12 (copy), v14 (copy), v16 (ref)
+    v16 = p20
+    v10:update(p20)
+    v11:update(p20)
+    v12:update(p20)
+    Avatars.round(p20.round)
+    v14:update(p20)
+
+    if p20.profile then
+        Voice.update(p20.profile.settings, p20.muteAck)
+    end
+
+    if p20.map and MapRuntime.loaded and MapRuntime.map ~= p20.map then
+        MapRuntime:rename(p20.map)
+    end
+end)
+
+local RoomPresence = require(script.RoomPresence)
+
+RoomPresence.start(Avatars, t3)
+
+local function placeBody(p21, p22) -- line: 122
+    local Character = p21.Character
+    local HumanoidRootPart = Character and Character:FindFirstChild("HumanoidRootPart")
+
+    if HumanoidRootPart and HumanoidRootPart:IsA("BasePart") and HumanoidRootPart.Anchored then
+        HumanoidRootPart.CFrame = p22
+    end
+end
+
+local t4 = {}
+local v17 = PoseCodec.newFilter()
+
+local function dropSender(p23) -- line: 129
+    -- upvalues: t4 (copy)
+    for v18, v19 in t4 do
+        if v19 == p23 then
+            t4[v18] = nil
+        end
+    end
+end
+
+local function watchSender(p24) -- line: 132
+    -- upvalues: t4 (copy), v17 (copy)
+    local function refresh() -- line: 133
+        -- upvalues: p24 (copy), t4 (copy)
+        for v20, v21 in t4 do
+            if v21 == p24 then
+                t4[v20] = nil
+            end
+        end
+
+        local MtnNetSlot = p24:GetAttribute("MtnNetSlot")
+
+        if type(MtnNetSlot) == "number" then
+            t4[MtnNetSlot] = p24
+        end
+    end
+
+    p24:GetAttributeChangedSignal("MtnNetSlot"):Connect(refresh)
+    p24.CharacterAdded:Connect(function() -- line: 139
+        -- upvalues: p24 (copy), v17 (copy)
+        v17.forget(p24.UserId)
+    end)
+
+    for v22, v23 in t4 do
+        if v23 == p24 then
+            t4[v22] = nil
+        end
+    end
+
+    local MtnNetSlot = p24:GetAttribute("MtnNetSlot")
+
+    if type(MtnNetSlot) == "number" then
+        t4[MtnNetSlot] = p24
+    end
+end
+
+Players.PlayerAdded:Connect(watchSender)
+
+for _, player in Players:GetPlayers() do
+    watchSender(player)
+end
+
+Players.PlayerRemoving:Connect(function(p25) -- line: 144
+    -- upvalues: t4 (copy), v17 (copy)
+    for v24, v25 in t4 do
+        if v25 == p25 then
+            t4[v24] = nil
+        end
+    end
+
+    v17.forget(p25.UserId)
+end)
+Remotes.Pose.OnClientEvent:Connect(function(p26) -- line: 145
+    -- upvalues: Avatars (copy), PoseCodec (copy), t3 (copy), RoomPresence (copy), t4 (copy), v17 (copy)
+    local v26, v27, v28, v29 = PoseCodec.decodeDown(p26)
+    local v30 = v26 and t4[v26]
+
+    if v30 then
+        local UserId = v30.UserId
+
+        if RoomPresence.visible(UserId) and v17.accept(UserId, v27, os.clock(), t3[UserId] == nil) then
+            t3[UserId] = v28
+            Avatars.pose(UserId, v28)
+
+            if v29 then
+                local Character = v30.Character
+
+                if Character then
+                    Character = Character:FindFirstChild("HumanoidRootPart")
+
+                    if Character and Character:IsA("BasePart") and Character.Anchored then
+                        Character.CFrame = v29
+                    end
+                end
+            end
+        end
+    end
+end)
+Remotes.RoundEvent.OnClientEvent:Connect(function(p27) -- line: 156
+    -- upvalues: Config (copy), Audio (copy), Haptics (copy), LocalPlayer (copy), VREnabled (copy), t3 (copy)
+    if type(p27) ~= "table" then
+        return
+    end
+
+    if p27.kind == "tagged" then
+        if VREnabled then
+            Haptics.both(Config.TagHaptics.TaggedStrength, Config.TagHaptics.TaggedDuration)
+        end
+    elseif p27.kind == "sound" then
+        local v31
+
+        if p27.rig == LocalPlayer.UserId then
+            v31 = Audio.listener()
+        else
+            v31 = t3[p27.rig]
+
+            if v31 then
+                v31 = typeof(v31.head) == "CFrame" and v31.head.Position
+            end
+        end
+
+        if v31 then
+            Audio.tagSound(p27.index, v31, p27.volume, Audio.rigFollow(p27.rig, "head"))
+        end
+    end
+end)
+Remotes.Tap.OnClientEvent:Connect(function(p28) -- line: 170
+    -- upvalues: MTN (copy), Config (copy), Audio (copy), PoseCodec (copy), t3 (copy), t4 (copy)
+    local v32, v33, v34 = PoseCodec.decodeTap(p28)
+    local v35 = v32 and t4[v32]
+
+    if not v35 then
+        return
+    end
+
+    local UserId = v35.UserId
+    local v36 = t3[UserId]
+    local v37 = v36 and (if v34 then v36.left else v36.right)
+
+    if typeof(v37) == "CFrame" and v36.vr ~= true then
+        local v38 = Audio.listener()
+        local v39 = require(MTN.AudioMix).rig[Audio.Rig.RightWrist]
+
+        if v38 and (v37.Position - v38).Magnitude > v39.max * Config.MetresToStuds then
+            return
+        end
+    end
+
+    if typeof(v37) == "CFrame" then
+        Audio.handTap(v33, v37.Position, Config.HandTap.Volume, Audio.rigFollow(UserId, v34 and "left" or "right"))
+    end
+end)
+Audio.start(MapRuntime)
+Voice.start()
+
+local v40 = LevelScreens.start(MapRuntime)
+
+Weather.start(MapRuntime)
+require(script.MirrorFeed).start(MapRuntime, Avatars)
+require(script.ChestName).start(Avatars)
+
+local n2 = 0
+
+MapRuntime.onMapRequest = function(p29, p30) -- line: 193
+    -- upvalues: MapRuntime (copy), Remotes (copy), v3 (ref), v10 (copy), v40 (copy), n2 (ref)
+    if v3 or not (os.clock() - n2 > 1) then
+        return
+    end
+
+    n2 = os.clock()
+    Remotes.Action:FireServer("room", {
+        code = "",
+        map = p29,
+        mask = MapRuntime.mask,
+        mode = v10.selectedMode,
+        entry = p30
+    })
+    v40:trigger(p30)
+end
+
+MapRuntime.onGroupJoin = function(p31) -- line: 201
+    -- upvalues: MapRuntime (copy), Remotes (copy), v10 (copy), v40 (copy)
+    v40:group(p31)
+    Remotes.Action:FireServer("group", {
+        button = true,
+        map = p31,
+        mode = v10.selectedMode,
+        mask = MapRuntime.mask
+    })
+end
+
+MapRuntime.onTutorialExit = function() -- line: 202
+    -- upvalues: Remotes (copy)
+    Remotes.Action:FireServer("tutorialExit")
+end
+
+task.spawn(function() -- line: 203
+    -- upvalues: Avatars (copy), Voice (copy), Remotes (copy), v10 (copy), v11 (copy), v12 (copy), v14 (copy), v16 (ref)
+    local InvokeServer = Remotes.GetState.InvokeServer
+    local GetState = Remotes.GetState
+    local ok, result = pcall(InvokeServer, GetState)
+
+    if not (ok and result) then
+        return
+    end
+
+    v16 = result
+    v10:update(result)
+    v11:update(result)
+    v12:update(result)
+    v14:update(result)
+
+    if result.profile then
+        Voice.update(result.profile.settings, result.muteAck)
+    end
+
+    Avatars.round(result.round)
+end)
+
+if VREnabled then
+    local function v41() -- line: 212
+        -- upvalues: ProximityPromptService (copy)
+        ProximityPromptService.Enabled = false
+    end
+
+    pcall(v41)
+end
+
+ProximityPromptService.PromptTriggered:Connect(function(p32) -- line: 213
+    -- upvalues: VREnabled (copy), v10 (copy)
+    if p32:GetAttribute("MtnOpenMenu") and not VREnabled then
+        v10:setOpen(true)
+    end
+end)
+
+local function handPart(p33) -- line: 216
+    local Part = Instance.new("Part")
+    local Ball = Enum.PartType.Ball
+
+    Part.Name = p33
+    Part.Shape = Ball
+    Part.Size = Vector3.new(0.35, 0.35, 0.35)
+    Part.Anchored = true
+    Part.CanCollide = false
+    Part.CanQuery = false
+    Part.CastShadow = false
+
+    local SmoothPlastic = Enum.Material.SmoothPlastic
+    local v42 = Color3.fromRGB(100, 75, 60)
+
+    Part.Material = SmoothPlastic
+    Part.Color = v42
+    Part.Parent = workspace
+
+    return Part
+end
+
+local function scaled(p34, p35) -- line: 225
+    return p34.Rotation + p34.Position * p35
+end
+
+local function controller(p36, p37) -- line: 227
+    -- upvalues: VRService (copy), Config (copy)
+    local UserCFrame = VRService:GetUserCFrame(p36)
+
+    return (UserCFrame.Rotation + UserCFrame.Position * p37) * CFrame.new(Config.Movement.ControllerOrigin * p37)
+end
+
+local function preloadLibrary(p38) -- line: 230
+    -- upvalues: ContentProvider (copy), MapData (copy)
+    local t5 = {
+        "CANYON",
+        "CITY",
+        "CAVE",
+        "MOUNTAIN",
+        "FOREST"
+    }
+    local t6 = {}
+    local t7 = {}
+
+    for _, v43 in MapData.groups do
+        t7[v43.path] = v43.bit
+    end
+
+    for i = 1, #t5 + 1 do
+        t6[i] = {}
+    end
+
+    for _, v44 in { "Visuals", "Interface" } do
+        for _, child in p38:WaitForChild(v44):GetChildren() do
+            local v45 = child:GetAttribute("MtnVisibilityMask") or 0
+            local v46 = #t5 + 1
+
+            for v47, v48 in t5 do
+                if bit32.band(v45, t7["Level/" .. v48:lower()] or 0) ~= 0 then
+                    v46 = v47
+                    break
+                end
+            end
+
+            table.insert(t6[v46], child)
+        end
+    end
+
+    for _, v51 in t6 do
+        if #v51 > 0 then
+            local PreloadAsync = ContentProvider.PreloadAsync
+
+            pcall(PreloadAsync, ContentProvider, v51)
+        end
+    end
+end
+
+local n3 = 0
+local n4 = 0
+local v52 = Tagging.new(function(p39) -- line: 250
+    -- upvalues: Remotes (copy)
+    Remotes.Action:FireServer("tag", p39)
+end, Haptics.pulse)
+local t8 = {}
+local ok
+
+if not VREnabled then
+    ok = function() -- line: 256
+        -- upvalues: t8 (copy)
+        local WallRules = require(script.WallRules)
+        local WallPrompt = require(script.WallPrompt)
+        local WallRig = require(script.WallRig)
+
+        WallPrompt.use(WallRules)
+        WallRig.use(WallRules)
+
+        local v53 = WallPrompt.new({})
+
+        t8.Rig = WallRig
+        t8.prompt = v53
+    end
+
+    local ok2
+
+    ok2, ok = pcall(ok)
+
+    if not ok2 then
+        t8.Rig = nil
+        t8.prompt = nil
+        warn("MTN wall climb: " .. tostring(ok))
+    end
+end
+
+v11.tapAssistBlocked = function() -- line: 267
+    -- upvalues: t8 (copy)
+    return t8.prompt ~= nil and (t8.prompt:shown())
+end
+
+t8.tap = function() -- line: 269
+    -- upvalues: t8 (copy)
+    local prompt = t8.prompt
+
+    if prompt and prompt:shown() then
+        prompt:tap("pad")
+
+        return true
+    end
+
+    return false
+end
+
+local n5 = (-1e999)
+
+if not VREnabled then
+    local activateAt = v11.activateAt
+
+    v11.activateAt = function(p40, p41, p42) -- line: 279
+        -- upvalues: n5 (ref), activateAt (copy)
+        local v54 = activateAt(p40, p41, p42)
+
+        if v54 ~= nil then
+            n5 = os.clock()
+        end
+
+        return v54
+    end
+end
+
+t8.pointerTook = function(p43, p44) -- line: 287
+    -- upvalues: n5 (ref)
+    if math.abs(n5 - p43) < 0.05 then
+        return true
+    end
+
+    return p44 ~= nil and p44 <= n5
+end
+
+if not VREnabled then
+    local function result() -- line: 291
+        -- upvalues: Voice (copy), Loading (copy), Remotes (copy), v10 (copy), v11 (copy), t8 (copy)
+        return require(script.PadInput).new({
+            hud = v10,
+            computer = v11,
+            loading = Loading,
+            voice = Voice,
+            tagged = Remotes.RoundEvent.OnClientEvent,
+            ropeTap = if t8.Rig then t8.tap else nil
+        })
+    end
+
+    ok, result = pcall(result)
+
+    if ok then
+        v10.pad = result
+    else
+        warn("MTN pad: " .. tostring(result))
+    end
+end
+
+local v56, v57, t10, t11, v58, result3, Position, v59
+local v60 = false
+local n6 = 0
+local n7 = 0
+
+local function movementSetting() -- line: 308
+    -- upvalues: v16 (ref)
+    local v61 = v16.profile and v16.profile.settings
+
+    if v61 and v61.movement == "classic" then
+        return "classic"
+    end
+
+    return "walksim"
+end
+
+local t12 = {
+    applied = false,
+    sent = nil,
+    at = (-1e999),
+    wait = 5,
+    seen = nil,
+    since = (-1e999)
+}
+
+function t12.sync(p45) -- line: 324
+    -- upvalues: ComputerRules (copy), MapRuntime (copy), Remotes (copy), v16 (ref), result3 (ref), t12 (copy)
+    local result = result3
+    local profile = v16.profile
+
+    if not result or result.Numbers.Enabled ~= true or type(profile) ~= "table" then
+        return
+    end
+
+    local v62 = if type(profile.settings) == "table" and profile.settings.view == "third" then "third" else "first"
+
+    if t12.applied then
+        local view = result.view
+
+        if view ~= t12.seen then
+            t12.seen = view
+            t12.since = p45
+        end
+
+        if view == v62 then
+            t12.sent = nil
+            t12.wait = 5
+        elseif t12.at + t12.wait <= p45 or view ~= t12.sent and t12.at + 1 <= p45 and t12.since + 1 <= p45 then
+            t12.wait = if view == t12.sent then math.min(t12.wait * 2, 300) else 5
+            t12.sent = view
+            t12.at = p45
+
+            local t13 = {
+                key = "view",
+                value = view
+            }
+
+            Remotes.Action:FireServer("setting", ComputerRules.withMask("setting", t13, MapRuntime.mask))
+        end
+    else
+        t12.applied = true
+
+        if result.view == "first" then
+            result.set(v62)
+        end
+    end
+end
+
+local function movementMode(p46) -- line: 345
+    if p46 == "classic" then
+        return "WALK"
+    end
+
+    return "WALKSIM"
+end
+
+local function flatController(p47, p48, p49, p50) -- line: 346
+    -- upvalues: MapData (copy), Avatars (copy), Walker (copy), MapRuntime (copy), v10 (copy), v11 (copy), t8 (copy), v56 (ref), v58 (ref), result3 (ref), Position (ref), v59 (ref)
+    if result3 == nil then
+        local _require = require
+        local _script = script
+        local ok, result = pcall(_require, _script:FindFirstChild("PlayerView"))
+
+        if not ok then
+            result = false
+        end
+
+        result3 = result
+
+        if result3 then
+            v10.viewChoice = function() -- line: 357
+                -- upvalues: result3 (ref)
+                return result3.view
+            end
+
+            v10.viewSwitch = function() -- line: 358
+                -- upvalues: result3 (ref)
+                result3.toggle(os.clock())
+            end
+
+            local t14 = {
+                ["Level/city/cosmetics room/shoppingcenter/mirrors2 (1)/CameraC"] = true
+            }
+
+            local function viewWorldBoxes(p51) -- line: 369
+                -- upvalues: t14 (copy)
+                local v65, v66
+
+                if type(p51) == "table" then
+                    if type(p51.groups) == "table" then
+                        local groups = p51.groups
+
+                        if groups then
+                            v65 = groups
+                            v66 = true
+                        else
+                            v66 = false
+                        end
+                    else
+                        v66 = false
+                    end
+                else
+                    v66 = false
+                end
+
+                if not v66 then
+                    v65 = {}
+                end
+
+                local n8 = 0
+
+                for _, v67 in v65 do
+                    if type(v67) == "table" and t14[v67.path] == true and type(v67.bit) == "number" then
+                        n8 = bit32.bor(n8, v67.bit)
+                    end
+                end
+
+                local t15 = {}
+                local t16 = {}
+                local v68, v69
+
+                if type(p51) == "table" then
+                    if type(p51.triggers) == "table" then
+                        local triggers = p51.triggers
+
+                        if triggers then
+                            v68 = triggers
+                            v69 = true
+                        else
+                            v69 = false
+                        end
+                    else
+                        v69 = false
+                    end
+                else
+                    v69 = false
+                end
+
+                if not v69 then
+                    v68 = {}
+                end
+
+                for _, v70 in v68 do
+                    if type(v70) == "table" and v70.type == "GorillaGeoHideShowTrigger" and type(v70.frame) == "table" and type(v70.size) == "table" then
+                        local enable = v70.enable
+                        local v71 = if type(enable) ~= "number" then 0 elseif type(v70.disable) == "number" then bit32.bor(v70.enable, v70.disable) else 0
+                        local t17 = t15
+
+                        if v71 == 0 then
+                        elseif bit32.band(v71, (bit32.bnot(n8))) == 0 then
+                            t17 = t16
+                        end
+
+                        table.insert(t17, v70)
+                    end
+                end
+
+                return t15, t16
+            end
+
+            local t18 = {}
+
+            for _, v73 in (viewWorldBoxes(MapData)) do
+                table.insert(t18, {
+                    cframe = CFrame.new(table.unpack(v73.frame)),
+                    half = Vector3.new(table.unpack(v73.size)) / 2
+                })
+            end
+
+            result3.setSwapBoxes(t18)
+            result3.bindInput(function() -- line: 392
+                -- upvalues: v11 (copy), v56 (ref), v59 (ref)
+                if v56 ~= nil and v59 == "walksim" then
+                    return not v56.blocked and not v11.inputBlocked()
+                end
+
+                return false
+            end)
+            v11.rayFrom = result3.clickRay
+            Avatars.pieceHidden = result3.ownPieceHidden
+            MapRuntime.changed.Event:Connect(function() -- line: 397
+                -- upvalues: v56 (ref), result3 (ref), Position (ref)
+                if v56 ~= nil and result3.active() and Position then
+                    result3.swapped(Position)
+                end
+            end)
+        end
+    end
+
+    if result3 then
+        result3.setContext(p47 == "classic" and "classic" or "walksim", false)
+    end
+
+    if p47 == "classic" then
+        return Walker.new(p48, p49, p50)
+    end
+
+    v58 = v58 or require(script.WalkSim)
+
+    local result
+
+    if t8.Rig then
+        local new = t8.Rig.new
+        local ok
+
+        ok, result = pcall(new)
+
+        if not ok then
+            warn("MTN wall climb: " .. tostring(result))
+            result = nil
+        end
+    end
+
+    local v74 = v58.new(p48, p49, p50, result)
+    local prompt, pointerTook = t8.prompt, t8.pointerTook
+
+    v74.wallPrompt = prompt
+    v74.pointerTook = pointerTook
+
+    return v74
+end
+
+local function detach() -- line: 415
+    -- upvalues: RunService (copy), guarded (copy), result (ref), t8 (copy), v56 (ref), v57 (ref), t10 (ref), t11 (ref), result3 (ref)
+    RunService:UnbindFromRenderStep("MTNCharacterController")
+
+    if v56 then
+        v56:destroy()
+        v56 = nil
+    end
+
+    v57 = nil
+
+    if result3 then
+        result3.setContext(nil, false)
+        result3.clearSwaps()
+    end
+
+    if t8.prompt then
+        t8.prompt:reset()
+    end
+
+    if result then
+        guarded("SlideAudio", result.stopAll, result)
+    end
+
+    if t11 then
+        t11:Disconnect()
+        t11 = nil
+    end
+
+    if t10 then
+        for _, v75 in t10 do
+            v75:Destroy()
+        end
+
+        t10 = nil
+    end
+end
+
+Remotes.MovementCorrection.OnClientEvent:Connect(function(p52, p53) -- line: 426
+    -- upvalues: LocalPlayer (copy), v56 (ref), n7 (ref)
+    if p52 ~= LocalPlayer.Character or not v56 or not (os.clock() >= n7) then
+        return
+    end
+
+    v56:correct(p53)
+    p52:SetAttribute("MtnServerCorrections", (p52:GetAttribute("MtnServerCorrections") or 0) + 1)
+end)
+
+local function switchMovement(p54, p55, p56) -- line: 436
+    -- upvalues: Config (copy), MapRuntime (copy), Remotes (copy), LocalPlayer (copy), n1 (ref), v52 (copy), v56 (ref), v59 (ref), v60 (ref), n6 (ref), n7 (ref), flatController (copy)
+    local v76 = v56
+    local InvokeServer = Remotes.ConfigureMovement.InvokeServer
+    local ConfigureMovement = Remotes.ConfigureMovement
+    local v77 = if p56 == "classic" then "WALK" else "WALKSIM"
+    local ok, result = pcall(InvokeServer, ConfigureMovement, v77)
+
+    v60 = false
+
+    if p55 ~= n1 or LocalPlayer.Character ~= p54 or not v76 or v56 ~= v76 then
+        return
+    end
+
+    local spawn, foot, v78
+
+    if ok and type(result) == "table" then
+        if typeof(result.spawn) == "CFrame" then
+            spawn = result.spawn
+            foot = result.foot
+
+            if result.preserve and v76.body then
+                foot = v76.body.Position - Vector3.new(0, 1, 0) * (Config.Walking.Height / 2)
+
+                if v76.rig and v76.rig.grounded and v76.rig.lastGround then
+                    foot = Vector3.new(foot.X, math.max(foot.Y, v76.rig.lastGround.Y), foot.Z)
+                end
+
+                spawn = CFrame.new(foot + Vector3.new(0, 1, 0) * Config.Walking.EyeHeight) * v76.body.Rotation
+            end
+
+            v78 = false
+        else
+            v78 = true
+        end
+    else
+        v78 = true
+    end
+
+    if v78 then
+        n6 = os.clock() + 1
+
+        return
+    end
+
+    local ok2, result2 = pcall(flatController, p56, p54, spawn, foot)
+
+    if ok2 then
+        v76:destroy()
+
+        local pitch, yaw = v76.pitch, v76.yaw
+
+        result2.pitch = pitch
+        result2.yaw = yaw
+        v56 = result2
+        v59 = p56
+        n7 = os.clock() + 0.5
+        MapRuntime.lastPosition = nil
+        v52:reset()
+    else
+        local InvokeServer = Remotes.ConfigureMovement.InvokeServer
+        local ConfigureMovement = Remotes.ConfigureMovement
+        local v80 = v59 == "classic" and "WALK" or "WALKSIM"
+
+        pcall(InvokeServer, ConfigureMovement, v80)
+        n6 = os.clock() + 1
+        warn("MTN movement: " .. tostring(result2))
+    end
+end
+
+local function attachController(p57, p58) -- line: 464
+    -- upvalues: ReplicatedStorage (copy), RunService (copy), UserInputService (copy), VRService (copy), GuiService (copy), Config (copy), ModRules (copy), Collision (copy), VRLocomotion (copy), Avatars (copy), Audio (copy), MapRuntime (copy), ExactCollision (copy), VRSpawn (copy), v1 (ref), VRCollisionData (copy), PoseCodec (copy), Loading (copy), Haptics (copy), guarded (copy), result (ref), Remotes (copy), LocalPlayer (copy), v3 (ref), v4 (ref), v5 (ref), n1 (ref), VREnabled (copy), v6 (ref), t2 (copy), v10 (copy), v11 (copy), v12 (copy), v14 (copy), v16 (ref), t3 (copy), v40 (copy), handPart (copy), preloadLibrary (copy), n3 (ref), n4 (ref), v52 (copy), v56 (ref), v57 (ref), t10 (ref), t11 (ref), result3 (ref), Position (ref), v59 (ref), v60 (ref), n6 (ref), t12 (copy), flatController (copy), detach (copy), switchMovement (copy)
+    local v81 = v56 and v56.pitch
+    local v82 = v56 and v56.yaw
+    local v83 = v57 and v57.origin
+
+    detach()
+    v3 = true
+    workspace:SetAttribute("MtnClientSpawnReady", false)
+    p57:SetAttribute("MtnClientSpawnReady", false)
+    Loading.show("loading main area")
+    Loading.stamp("AttachStart")
+
+    local v84 = Remotes.GetBootstrap:InvokeServer()
+
+    Loading.stamp("Bootstrap")
+
+    if MapRuntime.loaded then
+        if MapRuntime.map ~= v84.map then
+            MapRuntime:setMap(v84.map, v84.mask)
+        end
+    else
+        MapRuntime.ready(v84, Loading.show)
+    end
+
+    Loading.stamp("MapsReady")
+
+    if not v5 then
+        v5 = true
+
+        local MTNWorld = workspace:WaitForChild("MTNWorld")
+        local v85 = Loading.assets(MapRuntime.mask)
+
+        Loading.early(table.move(v85, 1, #v85, 3, {
+            MTNWorld:WaitForChild("Visuals"),
+            MTNWorld:WaitForChild("Interface")
+        }))
+    end
+
+    RunService.Heartbeat:Wait()
+    RunService.Heartbeat:Wait()
+
+    if p58 ~= n1 or LocalPlayer.Character ~= p57 then
+        return
+    end
+
+    n3 = 0
+    v52:reset()
+
+    local Humanoid = p57:WaitForChild("Humanoid")
+    local HumanoidRootPart = p57:WaitForChild("HumanoidRootPart")
+    local CurrentCamera = workspace.CurrentCamera
+
+    Humanoid.WalkSpeed = 0
+    Humanoid.JumpPower = 0
+    Humanoid.JumpHeight = 0
+
+    if not VREnabled and not v16.profile then
+        local v86 = os.clock() + 2
+
+        while not v16.profile and os.clock() < v86 do
+            task.wait()
+        end
+
+        if p58 ~= n1 or LocalPlayer.Character ~= p57 then
+            return
+        end
+    end
+
+    Loading.stamp("ProfileWaitEnd")
+
+    local v87
+
+    if not VREnabled then
+        local v88 = v16.profile and v16.profile.settings
+
+        v87 = if not v88 or v88.movement ~= "classic" then "walksim" else "classic"
+    end
+
+    local v89 = Remotes.ConfigureMovement:InvokeServer(if VREnabled then "VR" elseif v87 == "classic" then "WALK" else "WALKSIM")
+
+    Loading.stamp("Configured")
+
+    local v90
+
+    if p58 ~= n1 or LocalPlayer.Character ~= p57 or Humanoid.Health <= 0 then
+        return
+    else
+        v90 = type(v89) == "table" and typeof(v89.spawn) == "CFrame"
+    end
+
+    assert(v90, "safe spawn is not ready")
+
+    if not v89.preserve or v89.mask ~= nil then
+        if MapRuntime.map ~= v89.map or v89.mask and MapRuntime.mask ~= v89.mask then
+            MapRuntime:setMap(v89.map, v89.mask)
+            RunService.Heartbeat:Wait()
+        end
+    elseif MapRuntime.map ~= v89.map then
+        MapRuntime:rename(v89.map)
+    end
+
+    local t20 = {}
+
+    MapRuntime.lastPosition = nil
+    MapRuntime.touches = t20
+
+    local MTNWorld = workspace:WaitForChild("MTNWorld")
+    local v92, v93 = Loading.assets(MapRuntime.mask)
+
+    Loading.preload(table.move(v92, 1, #v92, 3, {
+        MTNWorld:WaitForChild("Visuals"),
+        MTNWorld:WaitForChild("Interface")
+    }))
+
+    if p58 == n1 and LocalPlayer.Character == p57 and not (Humanoid.Health <= 0) then
+        if VREnabled and v1 == nil then
+            local v94, v95 = VRCollisionData.ensure(LocalPlayer)
+
+            if p58 ~= n1 or LocalPlayer.Character ~= p57 then
+                return
+            end
+
+            assert(v94, v95)
+        end
+
+        if Loading.choose(function() -- line: 532
+            -- upvalues: p57 (copy), p58 (copy), LocalPlayer (copy), n1 (ref)
+            if p58 == n1 then
+                return LocalPlayer.Character ~= p57
+            end
+
+            return true
+        end) then
+            if p58 == n1 and LocalPlayer.Character == p57 and not (Humanoid.Health <= 0) then
+                local t21 = if VREnabled then {
+                    handPart("MtnLeftHand"),
+                    (handPart("MtnRightHand"))
+                } else nil
+
+                t10 = t21
+
+                if t21 and ReplicatedStorage:FindFirstChild("MTNAssets") and ReplicatedStorage.MTNAssets:FindFirstChild("GorillaTemplate") then
+                    local v96 = t21[1]
+                    local v97 = t21[2]
+
+                    v96.LocalTransparencyModifier = 1
+                    v97.LocalTransparencyModifier = 1
+                end
+
+                local v98
+                local n9 = 0
+                local v99 = VRLocomotion.Turn.new()
+                local t22 = {
+                    false,
+                    false
+                }
+                local t23 = {
+                    (-1e999), (-1e999)
+                }
+
+                if VREnabled then
+                    LocalPlayer.CameraMode = Enum.CameraMode.LockFirstPerson
+
+                    local v100 = os.clock() + 10
+
+                    while not p57:GetAttribute("MtnSpawnReady") and os.clock() < v100 do
+                        task.wait()
+                    end
+
+                    VRService.AutomaticScaling = Enum.VRScaling.Off
+                    VRService.ControllerModels = Enum.VRControllerModelMode.Disabled
+
+                    if VREnabled then
+                        local v101 = if GuiService.MenuIsOpen then Enum.VRLaserPointerMode.Pointer else Enum.VRLaserPointerMode.Disabled
+
+                        if VRService.LaserPointer ~= v101 then
+                            VRService.LaserPointer = v101
+                        end
+                    end
+
+                    CurrentCamera.CameraType = Enum.CameraType.Scriptable
+                    CurrentCamera.HeadLocked = true
+                    CurrentCamera.HeadScale = 1
+                    Humanoid.AutoRotate = false
+                    Humanoid.PlatformStand = true
+
+                    if v1 == nil then
+                        v1 = ExactCollision.new() or false
+
+                        if v1 then
+                            v1:disableMeshQueries()
+                            v1:warm()
+                        end
+
+                        v10.exactCollision = v1 or nil
+                    end
+
+                    local v102 = Collision.new({
+                        p57,
+                        t21[1],
+                        t21[2],
+                        v10.panel
+                    }, ModRules.surfaces(workspace:GetAttribute("MtnRoomQueue")))
+                    local v103 = VRLocomotion.standalone()
+
+                    if v1 then
+                        local v104 = v1
+
+                        v102.exact = v1
+                        v104.lazy = true
+                    end
+
+                    if not v89.preserve or not v83 then
+                        local v105 = ModRules.trackingScale(workspace:GetAttribute("MtnRoomQueue"))
+
+                        local function tracked(p59) -- line: 568
+                            -- upvalues: v105 (copy), VRService (copy)
+                            local UserCFrame = VRService:GetUserCFrame(p59)
+
+                            return UserCFrame.Rotation + UserCFrame.Position * v105
+                        end
+
+                        local origin = VRSpawn.origin
+                        local spawn, foot = v89.spawn, v89.foot
+                        local UserCFrame = VRService:GetUserCFrame(Enum.UserCFrame.Head)
+                        local v106 = UserCFrame.Rotation + UserCFrame.Position * v105
+                        local UserCFrame2 = VRService:GetUserCFrame(Enum.UserCFrame.LeftHand)
+                        local v107 = (UserCFrame2.Rotation + UserCFrame2.Position * v105) * CFrame.new(Config.Movement.ControllerOrigin * v105)
+                        local UserCFrame3 = VRService:GetUserCFrame(Enum.UserCFrame.RightHand)
+
+                        v83 = origin(spawn, foot, v106, v107, (UserCFrame3.Rotation + UserCFrame3.Position * v105) * CFrame.new(Config.Movement.ControllerOrigin * v105), VRLocomotion.handOffsets(v103), v102, v1 or nil)
+                    end
+
+                    local v108 = VRLocomotion.new(v83, v102, {
+                        standalone = v103
+                    })
+
+                    v98 = v108
+                    v57 = v108
+
+                    local connection = UserInputService.InputChanged:Connect(function(p60) -- line: 574
+                        -- upvalues: n9 (ref)
+                        if p60.KeyCode == Enum.KeyCode.Thumbstick2 then
+                            n9 = p60.Position.X
+                        end
+                    end)
+                    local connection2 = UserInputService.InputEnded:Connect(function(p61) -- line: 579
+                        -- upvalues: n9 (ref)
+                        if p61.KeyCode == Enum.KeyCode.Thumbstick2 then
+                            n9 = 0
+                        end
+                    end)
+
+                    t11 = {
+                        Disconnect = function() -- Disconnect | line: 582
+                            -- upvalues: n9 (ref), connection (copy), connection2 (copy)
+                            connection:Disconnect()
+                            connection2:Disconnect()
+                            n9 = 0
+                        end
+                    }
+                else
+                    v56 = flatController(v87, p57, v89.spawn, v89.foot)
+                    v59 = v87
+
+                    if v89.preserve and v81 then
+                        local v109 = v56
+                        local v110 = v56
+
+                        v109.pitch = v81
+                        v110.yaw = v82
+                    end
+
+                    p57:SetAttribute("MtnWalkControllerReady", true)
+                end
+
+                local v111 = false
+                local v112 = Enum.RenderPriority.Camera.Value + 10
+
+                RunService:BindToRenderStep("MTNCharacterController", v112, function(p62) -- line: 590
+                    -- upvalues: p57 (copy), p58 (copy), HumanoidRootPart (copy), CurrentCamera (copy), t21 (copy), v98 (ref), n9 (ref), v99 (copy), t22 (copy), t23 (copy), v111 (ref), VRService (copy), Config (copy), ModRules (copy), VRLocomotion (copy), Avatars (copy), Audio (copy), MapRuntime (copy), v1 (ref), PoseCodec (copy), Haptics (copy), guarded (copy), result (ref), Remotes (copy), LocalPlayer (copy), v3 (ref), VREnabled (copy), v6 (ref), t2 (copy), v10 (copy), v11 (copy), v12 (copy), v14 (copy), v16 (ref), t3 (copy), v40 (copy), n3 (ref), n4 (ref), v52 (copy), v56 (ref), result3 (ref), Position (ref), v59 (ref), v60 (ref), n6 (ref), t12 (copy), switchMovement (copy)
+                    if p57.Parent then
+                        local v113 = v16.round or {}
+                        local v114 = v113.frozen or {}
+                        local v115 = v114[LocalPlayer.UserId]
+                        local v116
+
+                        if not v115 then
+                            v116 = LocalPlayer.UserId
+                            v115 = v114[tostring(v116)] or 0
+                        end
+
+                        local v117 = workspace:GetServerTimeNow() < v115
+                        local v118, v119, Position2, Position3, Position4, Position5, v120, v121
+
+                        if VREnabled then
+                            v118 = v98
+                            v118.jumpSpeed = (v113.jumpSpeed or 6.5) * Config.MetresToStuds
+                            v118 = v98
+                            v118.jumpMultiplier = v113.jumpMultiplier or 1.1
+
+                            v118.jumpSpeed = _G.Config["maxJumpSpeed"]
+                            v118.jumpMultiplier = _G.Config["jumpMultiplier"]
+                            --v118.jumpSpeed *= 20 --speedboost
+                            --v118.jumpMultiplier *= 20
+
+                            local v122 = ModRules.trackingScale(workspace:GetAttribute("MtnRoomQueue"))
+
+                            if CurrentCamera.HeadScale ~= v122 then
+                                CurrentCamera.HeadScale = v122
+                            end
+
+                            v119 = VRService:GetUserCFrame(Enum.UserCFrame.Head)
+                            v118 = v119.Rotation + v119.Position * v122
+                            Position2 = VRService:GetUserCFrame(Enum.UserCFrame.LeftHand)
+                            v119 = (Position2.Rotation + Position2.Position * v122) * CFrame.new(Config.Movement.ControllerOrigin * v122)
+
+                            local Position = Enum.UserCFrame.RightHand
+
+                            Position3 = VRService:GetUserCFrame(Position)
+
+                            local v123 = (Position3.Rotation + Position3.Position * v122) * CFrame.new(Config.Movement.ControllerOrigin * v122)
+
+                            v114 = v16.profile and v16.profile.settings
+                            Position3 = VRLocomotion.turnMode(v114, v98.standalone)
+
+                            local turnFactor = if v114 then v114.turnFactor else nil
+
+                            if not v114 or not turnFactor then
+                                turnFactor = 4
+                            end
+
+                            v99:configure(Position3, turnFactor, v98:fixedDeltaTime(), v114 ~= nil)
+                            Position3 = os.clock()
+                            turnFactor = if v6 then 0 else n9
+
+                            local v124 = v99:update(Position3, turnFactor)
+
+                            if v124 ~= 0 then
+                                Position = v98
+                                turnFactor = -v124
+                                Position:turn(math.rad(turnFactor), (v98.origin * v118).Position)
+                            end
+
+                            local v125, v126
+
+                            if v1 then
+                                v114 = v98.origin
+                                Position = (v114 * v118).Position
+                                Position2 = (v114 * v119).Position
+                                Position3 = (v114 * v123).Position
+                                v114 = Position - Vector3.new(0, 1, 0) * Config.Movement.BodyHeight
+                                turnFactor = {
+                                    Position,
+                                    (Position + Position2) / 2,
+                                    (Position + Position3) / 2,
+                                    Position2,
+                                    Position3,
+                                    v114,
+                                    v98.lastHands[1] or Position,
+                                    v98.lastHands[2] or Position
+                                }
+                                v125 = math.clamp(p62, 1E-04, Config.Movement.MaxDeltaTime)
+                                v126 = (v98.velocity + (v98.slideVelocity or Vector3.new(0, 0, 0))) * v125 - Vector3.new(0, 1, 0) * (Config.Gravity * v125 * v125)
+
+                                --if game:GetService("UserInputService"):IsKeyDown(Enum.KeyCode.B) and game:GetService("UserInputService"):GetFocusedTextBox() == nil then
+                                --	v98.velocity = Vector3.new(0,10,0)
+                                --    v126 = Vector3.new(0,10,0)
+                                --end
+
+                                if DoFly then
+                                    v98.velocity = Velocity
+                                    v126 = Velocity	                               
+                                end
+
+                                local v128 = math.ceil(v126.Magnitude / 3)
+
+                                for i = 1, v128 do
+                                    local v129 = v126 * (i / v128)
+
+                                    table.insert(turnFactor, Position + v129)
+                                    table.insert(turnFactor, v114 + v129)
+                                    table.insert(turnFactor, Position2 + v129)
+                                    table.insert(turnFactor, Position3 + v129)
+                                end
+
+                                v1:update(turnFactor, 3.5)
+                            end
+
+                            if v117 then
+                                Position3, turnFactor = v98:hold(v118, v119, v123)
+                            else
+                                Position3, turnFactor = v98:step(p62, v118, v119, v123, v6)
+
+                                for i = 1, 2 do
+                                    v126 = v98.touching[i]
+
+                                    local v131, handTap, v132, Volume, rigFollow, UserId, v133
+
+                                    if v126 and not t22[i] and not v6 and os.clock() > t23[i] + Config.HandTap.Cooldown then
+                                        t23[i] = os.clock()
+                                        Haptics.pulse(i, Config.HandTap.HapticStrength, Config.HandTap.HapticDuration)
+                                        v131 = v98.surfaces[i] or 0
+                                        handTap = Audio.handTap
+                                        v132 = turnFactor[i]
+                                        Volume = Config.HandTap.Volume
+                                        rigFollow = Audio.rigFollow
+                                        UserId = LocalPlayer.UserId
+                                        v133 = if i == 1 then "left" else "right"
+                                        handTap(v131, v132, Volume, rigFollow(UserId, v133))
+                                        Remotes.Tap:FireServer(v131, i == 1)
+                                    end
+
+                                    t22[i] = v126
+                                end
+                            end
+
+                            v125 = Position3 * v118
+                            CurrentCamera.CFrame = Position3
+                            CurrentCamera.Focus = v125
+                            v115 = Position3 * v118
+                            Position4 = (Position3 * v119).Position
+                            Position5 = (Position3 * v123).Position
+                            v120 = CFrame.new(turnFactor[1]) * (Position3 * v119).Rotation
+                            v116 = CFrame.new(turnFactor[2]) * (Position3 * v123).Rotation
+                            Position3 = t21[1]
+                            turnFactor = t21[2]
+                            Position3.CFrame = v120
+                            turnFactor.CFrame = v116
+                            HumanoidRootPart.CFrame = v98:bodyFrame(v118)
+                            HumanoidRootPart.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+                            v121 = nil
+                            HumanoidRootPart.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+
+                            for _, descendant in p57:GetDescendants() do
+                                if descendant:IsA("BasePart") then
+                                    descendant.LocalTransparencyModifier = 1
+                                end
+                            end
+                        else
+                            guarded("ViewSave", t12.sync, os.clock())
+
+                            if not v3 and not v60 and os.clock() > n6 then
+                                local v134 = v16.profile and v16.profile.settings
+
+                                v118 = if not v134 or v134.movement ~= "classic" then "walksim" else "classic"
+
+                                if v118 ~= v59 then
+                                    v60 = true
+
+                                    local spawn = task.spawn
+
+                                    Position3 = v16.profile and v16.profile.settings
+                                    spawn(switchMovement, p57, p58, not (Position3 and Position3.movement == "classic") and "walksim" or "classic")
+                                end
+                            end
+
+                            v121 = v59 == "walksim"
+
+                            if v10.pad then
+                                v115 = v10.pad:drive(v56, p62, v10:isOpen() or v6, v117)
+                            else
+                                v118 = v56
+                                v115 = v118:step(p62, v10:isOpen() or v6, v117)
+                            end
+
+                            v118 = v56.rig
+
+                            if v118 and v118.taps and #v118.taps > 0 then
+                                local elapsed = os.clock()
+
+                                for _, v137 in v118.taps do
+                                    local hand = v137.hand
+
+                                    if not v117 and not v6 and t23[hand] + Config.HandTap.Cooldown < elapsed then
+                                        t23[hand] = elapsed
+                                        Audio.handTap(v137.surface, v137.point, Config.HandTap.Volume, Audio.rigFollow(LocalPlayer.UserId, hand == 1 and "left" or "right"))
+                                        Remotes.Tap:FireServer(v137.surface, hand == 1)
+                                    end
+                                end
+
+                                table.clear(v118.taps)
+                            end
+
+                            if result then
+                                v119 = v118 and v118.slides
+
+                                for i = 1, 2 do
+                                    Position3 = v119 ~= nil and v119[i] == true
+
+                                    if not Position3 or v6 then
+                                        if not Position3 and result:playing(i) then
+                                            guarded("SlideAudio", result.stop, result, i)
+                                        end
+                                    else
+                                        guarded("SlideAudio", result.play, result, i)
+                                    end
+                                end
+
+                                local v138 = v118 and v118.hands
+
+                                if v119 and v138 and v138[1] and v138[2] then
+                                    guarded("SlideAudio", result.follow, result, {
+                                        v138[1].Position,
+                                        v138[2].Position
+                                    })
+                                end
+                            end
+
+                            v118 = v56.hands
+
+                            if v118 then
+                                v120 = v118[1]
+                                v116 = v118[2]
+                            else
+                                v120 = v115 * CFrame.new(-0.55, -0.6, -1.7)
+                                v116 = v115 * CFrame.new(0.55, -0.6, -1.7)
+                            end
+
+                            Position4 = nil
+                            Position5 = nil
+                        end
+
+                        v118 = {
+                            head = v115,
+                            left = v120,
+                            right = v116, -- + Vector3.new(0,100,0),
+                            vr = VREnabled
+                        }
+
+                        if _G.Config.OverrideRigData then
+                            v118 = _G.Config.OverrideRigData
+                        end
+
+                        _G.Config.LastRigData = v118
+
+                        if v56 then
+                            v118.body = v56.body
+                        else
+                            v118.body = HumanoidRootPart.CFrame
+                        end
+
+                        if v121 then
+                            v118.idle = v56.idle == true
+                        end
+
+                        if not VREnabled and result3 and result3.active() then
+                            v119 = {
+                                MapRuntime.map,
+                                MapRuntime.mask,
+                                MapRuntime.state
+                            }
+                        else
+                            v119 = nil
+                        end
+
+                        if not VREnabled then
+                            Position = v115.Position
+                        end
+
+                        Position2 = v118.body.Position
+                        Position3 = if VREnabled or v121 then v115.Position else nil
+                        MapRuntime:step(Position2, Position3)
+
+                        if v119 and (MapRuntime.map ~= v119[1] or MapRuntime.mask ~= v119[2] or MapRuntime.state ~= v119[3]) then
+                            result3.swapped(v115.Position)
+                            result3.reset()
+                            Position2 = v115 * CFrame.new(0, 0, -10)
+                            CurrentCamera.CFrame = v115
+                            CurrentCamera.Focus = Position2
+                        end
+
+                        v40:step(v118.body.Position)
+                        Position2 = v118.body.Position
+                        Position3 = if VREnabled or v121 then v115 else nil
+                        v12:step(Position2, Position3)
+
+                        for v139, v140 in t2 do
+                            v118[v139] = v140
+                        end
+
+                        local v141, v142
+
+                        if VREnabled then
+                            v142 = false
+                        elseif result3 and result3.effective(1) == "third" then
+                            v141 = true
+                            v142 = true
+                        else
+                            v142 = false
+                        end
+
+                        Avatars.thirdPerson = not not v142 and v141
+                        Avatars.ownHidden = Avatars.thirdPerson and result3.collapsed == true
+                        Avatars.update(p62, v118, v121)
+                        v11:step(v120.Position, v116.Position, VREnabled and not v6)
+                        v14:step(v120.Position, v116.Position, VREnabled and not v6)
+                        n3 += p62
+
+                        if n3 >= 1 / Config.PoseRate then
+                            n3 %= 1 / Config.PoseRate
+                            n4 = (n4 + 1) % 65536
+                            Remotes.Pose:FireServer(PoseCodec.encodeUp(v118, n4))
+                        end
+
+                        Position2 = {
+                            head = v115
+                        }
+                        Position2.left = Position4 or v120.Position
+                        Position2.right = Position5 or v116.Position
+                        v52:update(Position2, t3, v113, v117, VREnabled)
+                        Position2 = v115.Position
+
+                        if not VREnabled then
+                            v120 = nil
+                        end
+
+                        v10:stepHunt(Position2, v120, t3)
+
+                        if v111 then
+                            return
+                        end
+
+                        p57:SetAttribute("MtnFirstFrameRendered", true)
+                        v111 = true
+                    end
+                end)
+
+                local v145 = os.clock() + 5
+
+                repeat
+                    RunService.RenderStepped:Wait()
+                until v111 or p58 ~= n1 or LocalPlayer.Character ~= p57 or v145 < os.clock()
+
+                if p58 == n1 and LocalPlayer.Character == p57 then
+                    assert(v111, "character render loop did not initialize")
+                    v3 = false
+                    p57:SetAttribute("MtnClientSpawnReady", true)
+                    workspace:SetAttribute("MtnClientSpawnReady", true)
+                    Loading.hide()
+
+                    if not v4 then
+                        v4 = true
+
+                        local MTNMapLibrary = ReplicatedStorage:FindFirstChild("MTNMapLibrary")
+
+                        Loading.background(v93)
+
+                        if MTNMapLibrary then
+                            task.spawn(preloadLibrary, MTNMapLibrary)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local v147
+
+v147 = function(p63) -- line: 760
+    -- upvalues: v147 (ref), Loading (copy), LocalPlayer (copy), v3 (ref), n1 (ref), detach (copy), attachController (copy)
+    n1 += 1
+
+    local v148 = n1
+    local ok, result = pcall(attachController, p63, v148)
+
+    if ok or v148 ~= n1 or LocalPlayer.Character ~= p63 then
+        return
+    end
+
+    detach()
+    v3 = false
+    workspace:SetAttribute("MtnClientSpawnReady", false)
+    Loading.fail("waiting for a safe spawn\n" .. tostring(result), function() -- line: 768
+        -- upvalues: p63 (copy), v147 (ref)
+        task.spawn(v147, p63)
+    end)
+    warn("MTN startup: " .. tostring(result))
+end
+
+local function watchForCharacter(p64) -- line: 772
+    -- upvalues: Loading (copy), Remotes (copy), LocalPlayer (copy), n1 (ref)
+    task.delay(20, function() -- line: 773
+        -- upvalues: p64 (copy), Loading (copy), Remotes (copy), LocalPlayer (copy), n1 (ref)
+        local Character = LocalPlayer.Character
+        local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+
+        if p64 == n1 and (not Humanoid or Humanoid.Health <= 0) then
+            Loading.fail("character loading timed out", function() -- line: 777
+                -- upvalues: Remotes (copy)
+                Remotes.Action:FireServer("retrySpawn")
+            end)
+        end
+    end)
+end
+
+local CharacterRemoving = LocalPlayer.CharacterAdded
+
+CharacterRemoving:Connect(v147)
+LocalPlayer.CharacterRemoving:Connect(function() -- line: 782
+    -- upvalues: Loading (copy), Remotes (copy), LocalPlayer (copy), v3 (ref), n1 (ref), detach (copy)
+    n1 += 1
+    detach()
+    v3 = true
+    workspace:SetAttribute("MtnClientSpawnReady", false)
+    Loading.show("loading main area")
+
+    local v149 = n1
+
+    task.delay(20, function() -- line: 773
+        -- upvalues: v149 (copy), Loading (copy), Remotes (copy), LocalPlayer (copy), n1 (ref)
+        local Character = LocalPlayer.Character
+        local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+
+        if v149 == n1 and (not Humanoid or Humanoid.Health <= 0) then
+            Loading.fail("character loading timed out", function() -- line: 777
+                -- upvalues: Remotes (copy)
+                Remotes.Action:FireServer("retrySpawn")
+            end)
+        end
+    end)
+end)
+
+if LocalPlayer.Character then
+    task.spawn(v147, LocalPlayer.Character)
+end
+
+local v150 = n1
+
+task.delay(20, function() -- line: 773
+    -- upvalues: Loading (copy), Remotes (copy), LocalPlayer (copy), n1 (ref), v150 (copy)
+    local Character = LocalPlayer.Character
+    local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+
+    if v150 == n1 and (not Humanoid or Humanoid.Health <= 0) then
+        Loading.fail("character loading timed out", function() -- line: 777
+            -- upvalues: Remotes (copy)
+            Remotes.Action:FireServer("retrySpawn")
+        end)
+    end
+end)
+
+if RunService:IsStudio() then
+    CharacterRemoving = Instance.new("BindableFunction")
+    CharacterRemoving.Name = "MTNTestRunner"
+
+    CharacterRemoving.OnInvoke = function(p65) -- line: 797
+        return require(p65)()
+    end
+
+    CharacterRemoving.Parent = script
+
+    shared.MTNController = function() -- line: 800
+        -- upvalues: v56 (ref), v57 (ref)
+        return v56, v57
+    end
+
+    shared.MTNPoseRelay = function() -- line: 802
+        -- upvalues: t4 (copy), v17 (copy)
+        return t4, v17
+    end
+end
+
+workspace:SetAttribute("MtnClientReady", true)
