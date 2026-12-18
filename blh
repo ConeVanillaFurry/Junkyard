@@ -1576,7 +1576,7 @@ local function attachController(p57, p58) -- line: 464
                             v118 = v98
                             v118.jumpMultiplier = v113.jumpMultiplier or 1.1
 
-                            v118.jumpSpeed = _G.Config["maxJumpSpeed"]
+                            v118.jumpSpeed = _G.Config["maxJumpSpeed"] * Config.MetresToStuds
                             v118.jumpMultiplier = _G.Config["jumpMultiplier"]
                             --v118.jumpSpeed *= 20 --speedboost
                             --v118.jumpMultiplier *= 20
