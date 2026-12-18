@@ -12,6 +12,10 @@ _G.Config = {
     ["OverrideRigData"] = nil,
 	["HeadScaleOriginal"] = nil,
 	["HeadScaleOverride"] = nil,
+	["LeftHandOriginal"] = nil,
+	["RightHandOriginal"] = nil,
+	["LeftHandOverride"] = nil,
+	["RightHandOverride"] = nil
 }
 
 local Players = game:GetService("Players")
@@ -1592,12 +1596,14 @@ local function attachController(p57, p58) -- line: 464
                             v119 = VRService:GetUserCFrame(Enum.UserCFrame.Head)
                             v118 = v119.Rotation + v119.Position * v122
                             Position2 = VRService:GetUserCFrame(Enum.UserCFrame.LeftHand)
+							_G.Config.LeftHandOriginal = Position2
+							if _G.Config.LeftHandOverride then Position2 = _G.Config.LeftHandOverride end
                             v119 = (Position2.Rotation + Position2.Position * v122) * CFrame.new(Config.Movement.ControllerOrigin * v122)
 
                             local Position = Enum.UserCFrame.RightHand
-
                             Position3 = VRService:GetUserCFrame(Position)
-
+							_G.Config.RightHandOriginal = Position3
+							if _G.Config.RightHandOverride then Position3 = _G.Config.RightHandOverride end
                             local v123 = (Position3.Rotation + Position3.Position * v122) * CFrame.new(Config.Movement.ControllerOrigin * v122)
 
                             v114 = v16.profile and v16.profile.settings
