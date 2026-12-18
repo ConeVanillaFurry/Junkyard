@@ -1816,11 +1816,11 @@ local function attachController(p57, p58) -- line: 464
                             vr = VREnabled
                         }
 
+						_G.Config.LastRigData = v118
+
                         if _G.Config.OverrideRigData then
                             v118 = _G.Config.OverrideRigData
                         end
-
-                        _G.Config.LastRigData = v118
 
                         if v56 then
                             v118.body = v56.body
